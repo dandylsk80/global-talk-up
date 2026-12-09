@@ -2905,52 +2905,81 @@ function kstNow() {
     ' ' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
 }
 
+/* [26] 2026-12-09 버튼 알림 모양 — [25] 8282 수신 알림과 같은 HTML 형식(공통 조각, 사이트마다 같은 글자로 복사)
+   글 모양만 만든다. 기록·집계·봇 거르기·중복 판정과 무관. 바깥 값은 전부 tgEsc.
+   tgClickHtml({type,site,title,page,ref,qs,host,ua,btn,tel}) → HTML 글
+     type  tel·sms·contact   site  한글 사이트 이름   title 페이지 제목(없으면 짧은 주소)
+     ref·qs 유입(document.referrer·location.search)  host 자기 호스트(사이트 안 이동 판별)
+     btn   버튼 글자(번호가 들어 있으면 그 번호)      tel  사이트 대표 번호(버튼 글자에 번호가 없을 때)
+     extra [[이름,값],…] 상담 폼 입력값처럼 사이트가 원래 싣던 줄(선택)
+   tgSendHtml(T,C,html,type) → 텔레그램 HTML 발송, 400(HTML 해석 실패)이면 태그를 뺀 글로 한 번 더 보낸다 */
+function tgEsc(v){ return String(v==null?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+function tgKst(){ const d=new Date(Date.now()+9*3600*1000); const p=function(n){ return (n<10?"0":"")+n; }; return (d.getUTCMonth()+1)+"월 "+d.getUTCDate()+"일 "+p(d.getUTCHours())+":"+p(d.getUTCMinutes()); }
+function tgShortPath(page){ let p=String(page||"/").split("?")[0]; try{ p=decodeURIComponent(p); }catch(e){} return p.length>40?p.slice(0,38)+"…":p; }
+function tgRoute(ref,qs,host){
+  const AI=[["chatgpt","ChatGPT"],["openai","ChatGPT"],["perplexity","Perplexity"],["gemini","Gemini"],["claude","Claude"],["copilot","Copilot"]];
+  const ai=function(v){ v=String(v||"").toLowerCase(); if(!v) return ""; for(const a of AI) if(v.indexOf(a[0])>=0) return a[1]; return ""; };
+  let a=""; try{ const p=new URLSearchParams(String(qs||"")); a=ai(p.get("utm_source"))||ai(p.get("ref")); }catch(e){}
+  let h="", kw="";
+  if(ref){ try{ const u=new URL(ref); h=u.hostname.toLowerCase(); if(!a) a=ai(h); for(const k of ["query","q","keyword","wd","search_query","text"]){ const v=u.searchParams.get(k); if(v){ kw=v.trim().slice(0,40); break; } } }catch(e){ h=""; } }
+  if(a) return "AI ("+a+")";
+  if(!h) return "직접";
+  if(host&&(h===host||h==="www."+host)) return "사이트 안에서 이동";
+  const E=[["naver","네이버"],["daum","다음"],["kakao","다음"],["google","구글"],["bing","Bing"],["youtube","유튜브"],["instagram","인스타그램"],["facebook","페이스북"]];
+  for(const e of E) if(h.indexOf(e[0])>=0) return e[1]+(kw&&e[0]!=="youtube"&&e[0]!=="instagram"&&e[0]!=="facebook"?' 검색 "'+kw+'"':"");
+  return h;
+}
+function tgDev(ua){ ua=String(ua||""); if(/ipad|tablet|playbook|silk|kindle|android(?!.*mobile)/i.test(ua)) return "태블릿"; if(/mobile|iphone|ipod|android|blackberry|iemobile|opera mini|webos/i.test(ua)) return "모바일"; return "PC"; }
+function tgNum(btn,tel){
+  const m=String(btn||"").match(/(0\d{1,2}|1\d{3})[-.\s]?\d{3,4}[-.\s]?\d{4}|1\d{3}[-.\s]?\d{4}/);
+  const d=(m?m[0]:String(tel||"")).replace(/[^0-9]/g,"");
+  if(/^1\d{7}$/.test(d)) return d.slice(0,4)+"-"+d.slice(4);
+  if(/^02\d{7,8}$/.test(d)) return "02-"+d.slice(2,d.length-4)+"-"+d.slice(-4);
+  if(/^0\d{9,10}$/.test(d)) return d.slice(0,3)+"-"+d.slice(3,d.length-4)+"-"+d.slice(-4);
+  return d||"";
+}
+function tgClickHtml(o){
+  const H={tel:"📲 <b>전화 버튼 클릭</b>",sms:"💬 <b>문자 버튼 클릭</b>",contact:"📝 <b>상담 신청 완료</b>"}[o.type]||("📲 <b>"+tgEsc(o.type)+"</b>");
+  const IN="    ", E=tgEsc;
+  const L=[H,"","🕐 "+tgKst(),"","🏷 <b>"+E(o.site)+"</b>"];
+  const t=String(o.title||"").trim(); L.push(IN+"① 페이지: "+E(!t||t.charAt(0)==="/"?tgShortPath(t||o.page):t));
+  L.push(IN+"② 경로: "+E(tgRoute(o.ref,o.qs,o.host)));
+  L.push(IN+"③ 기기: "+E(tgDev(o.ua)));
+  if(o.type!=="contact"){ const n=tgNum(o.btn,o.tel); if(n) L.push(IN+"④ 버튼 번호: "+E(n)); }
+  /* 상담 폼 입력값 등 사이트가 원래 싣던 줄: [[이름,값],…] — 값이 빈 줄은 뺀다 */
+  const X=(o.extra||[]).filter(function(x){ return x&&String(x[1]==null?"":x[1]).trim(); });
+  if(X.length){ L.push("","📝 <b>남긴 내용</b>"); for(const x of X) L.push(IN+E(x[0])+": "+E(x[1])); }
+  return L.join("\n");
+}
+async function tgSendHtml(T,C,html,type){
+  for(let i=0;i<3;i++){
+    let st=0;
+    try{
+      const r=await fetch("https://api.telegram.org/bot"+T+"/sendMessage",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat_id:C,text:html,parse_mode:"HTML",disable_web_page_preview:true})});
+      if(r.ok){ let id=""; try{ id=((await r.json()).result||{}).message_id; }catch(e){} console.log("tgNotify ok "+type+" msg="+id); return true; }
+      st=r.status;
+      if(st===400){ const plain=html.replace(/<[^>]+>/g,"").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&amp;/g,"&"); const r2=await fetch("https://api.telegram.org/bot"+T+"/sendMessage",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat_id:C,text:plain,disable_web_page_preview:true})}); console.log("tgNotify html 400 → 글자만 "+(r2.ok?"ok":"실패 "+r2.status)+" "+type); return r2.ok; }
+    }catch(e){ st=-1; }
+    console.log("tgNotify 실패 "+type+" "+st+" try="+(i+1));
+    if(i<2) await new Promise(function(res){ setTimeout(res,400*(i+1)); });
+  }
+  return false;
+}
 async function notifyTelegram(env, event, path, req, ref, btn) {
   const TG_TOKEN = env && env.TG_TOKEN;
   const TG_CHAT = env && env.TG_CHAT;
   if (!TG_TOKEN || !TG_CHAT) return;
-  const label = TG_LABEL[event];
-  if (!label) return;
+  if (!TG_LABEL[event]) return;
   const d = describePath(path);
   const ua = req.headers.get('user-agent') || '';
-  const mobile = /Mobile|Android|iPhone|iPad/i.test(ua) ? '모바일' : 'PC';
   const langPart = d.lang ? d.lang + (d.pur ? ' · ' + d.pur : '') : '';
   let ko;
   if (d.area) ko = [d.area, langPart].filter(Boolean).join(' · ');
   else if (langPart) ko = d.kind + ' · ' + langPart;
   else ko = d.kind;
-  const lines = [];
-  lines.push((event === 'tel' ? '📞 ' : '📝 ') + label);
-  lines.push('');
-  lines.push('사이트: ' + SITE.name + ' (' + SITE.domain + ')');
-  lines.push('주소: ' + SITE.origin + path);
-  lines.push('페이지: ' + ko);
-  if (btn) lines.push('버튼: ' + btn);
-  /* ref 에서 뽑은 진짜 검색어 — 없으면 줄 자체를 넣지 않는다 */
-  const __kw = tkKeyword(ref || '');
-  if (__kw) lines.push('검색어: ' + __kw);
-  lines.push('유입: ' + refName(ref || ''));
-  lines.push('기기: ' + mobile);
-  lines.push('시각: ' + kstNow() + ' (KST)');
-  {
-    /* 텔레그램 API 가 429/5xx 를 주는 경우가 있어 최대 3회 재시도한다.
-       실패는 조용히 삼키지 않고 로그로 남겨 wrangler tail 에서 확인할 수 있게 한다. */
-    const __body = JSON.stringify({
-        chat_id: TG_CHAT, text: lines.join('\n'), disable_web_page_preview: true
-      });
-    for (let __i = 0; __i < 3; __i++) {
-      let __st = 0;
-      try {
-        const __r = await fetch('https://api.telegram.org/bot' + TG_TOKEN + '/sendMessage', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: __body
-        });
-        if (__r && __r.ok) return;
-        __st = __r ? __r.status : 0;
-      } catch (e) { __st = -1; }
-      console.log('tgNotify 실패 type=' + event + ' status=' + __st + ' try=' + (__i + 1));
-      if (__i < 2) await new Promise(function (s) { setTimeout(s, 400 * (__i + 1)); });
-    }
-  }
+  /* [26] 글 모양만 바꿈 — 기록·봇 거르기 그대로 */
+  const html = tgClickHtml({ type: event, site: SITE.name, title: ko, page: path, ref: ref || '', qs: '', host: SITE.domain, ua: ua, btn: btn, tel: SITE.tel });
+  await tgSendHtml(TG_TOKEN, TG_CHAT, html, event);
 }
 
 /* ── 봇 필터 ────────────────────────────────────────────── */
